@@ -1,0 +1,61 @@
+
+name: MIRA AI V2 APK Build
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Extract MIRA Source ZIP
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y unzip
+          mkdir -p source
+          unzip -o MIRA-AI-V2-SOURCE.zip -d source
+
+      - name: Find Android Project
+        run: |
+          echo "Searching Gradle project..."
+          find source -name settings.gradle -o -name settings.gradle.kts
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Build Debug APK
+        run: |
+          GRADLE_FILE=$(find source -name gradlew -type f | head -n 1)
+          if [ -z "$GRADLE_FILE" ]; then
+            echo "ERROR: Gradle wrapper not found"
+            exit 1
+          fi
+          chmod +x "$GRADLE_FILE"
+          cd "$(dirname "$GRADLE_FILE")"
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MIRA-AI-V2-APK
+          path: source/**/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 7
+          
