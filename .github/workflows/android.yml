@@ -18,20 +18,48 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Extract Source
+      - name: Extract ZIP
         run: |
           sudo apt-get update
           sudo apt-get install -y unzip
           mkdir -p source
           unzip -o MIRA-AI-V2-SOURCE.zip -d source
 
-      - name: Fix SplashScreen Theme
+      - name: Fix SplashScreen Dependency
         run: |
-          echo "Fixing SplashScreen attribute..."
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          files = list(pathlib.Path("source").glob("**/app/build.gradle"))
+          files += list(pathlib.Path("source").glob("**/app/build.gradle.kts"))
+
+          if not files:
+              sys.exit("ERROR: app/build.gradle not found")
+
+          f = files[0]
+          s = f.read_text()
+
+          if "androidx.core:core-splashscreen" not in s:
+              if f.name.endswith(".kts"):
+                  dep = '    implementation("androidx.core:core-splashscreen:1.2.0")\n'
+              else:
+                  dep = '    implementation "androidx.core:core-splashscreen:1.2.0"\n'
+
+              match = re.search(r'(?m)^dependencies\s*\{', s)
+              if match:
+                  pos = match.end()
+                  s = s[:pos] + "\n" + dep + s[pos:]
+              else:
+                  s += "\ndependencies {\n" + dep + "}\n"
+
+              f.write_text(s)
+
+          print("SplashScreen dependency added:", f)
+          PY
+
           find source -type f -name "*.xml" \
             -exec sed -i \
             's/android:postSplashScreenTheme/postSplashScreenTheme/g' {} +
-          echo "SplashScreen patch completed"
 
       - name: Setup Java
         uses: actions/setup-java@v4
