@@ -1,3 +1,4 @@
+
 name: MIRA AI V2 APK Build
 
 on:
@@ -8,6 +9,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -18,33 +20,78 @@ jobs:
           unzip -q MIRA-AI-V2-SOURCE.zip -d source
           test -d source/MIRA-AI
 
-      - name: Fix Android source and splash theme
+      - name: Fix Android source and dependencies
         shell: bash
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          root = Path("source/MIRA-AI")
 
-          for rel in [
+          root = Path("source/MIRA-AI")
+          if not root.exists():
+              raise SystemExit("ERROR: source/MIRA-AI folder missing")
+
+          # Fix missing Compose dp imports
+          files = [
               "app/src/main/java/com/mira/ai/ui/CodingScreen.kt",
               "app/src/main/java/com/mira/ai/ui/FilesApps.kt"
-          ]:
+          ]
+
+          for rel in files:
               p = root / rel
               if p.exists():
                   s = p.read_text()
                   if "import androidx.compose.ui.unit.dp" not in s:
                       lines = s.splitlines()
-                      last = max((i for i, line in enumerate(lines) if line.startswith("import ")), default=-1)
-                      lines.insert(last + 1, "import androidx.compose.ui.unit.dp")
+                      last = max(
+                          (i for i, line in enumerate(lines)
+                           if line.startswith("import ")),
+                          default=-1
+                      )
+                      lines.insert(last + 1,
+                                   "import androidx.compose.ui.unit.dp")
                       p.write_text("\n".join(lines) + "\n")
+                  print("Checked:", rel)
 
+          # Add AndroidX SplashScreen dependency
+          gradle_files = [
+              root / "app/build.gradle.kts",
+              root / "app/build.gradle"
+          ]
+
+          gradle_file = next((p for p in gradle_files if p.exists()), None)
+          if gradle_file is None:
+              raise SystemExit("ERROR: app Gradle file not found")
+
+          s = gradle_file.read_text()
+          if "core-splashscreen" not in s:
+              if gradle_file.name.endswith(".kts"):
+                  dep = '    implementation("androidx.core:core-splashscreen:1.0.1")'
+              else:
+                  dep = "    implementation 'androidx.core:core-splashscreen:1.0.1'"
+
+              if "dependencies {" not in s:
+                  raise SystemExit("ERROR: dependencies block not found")
+
+              s = s.replace("dependencies {",
+                            "dependencies {\n" + dep, 1)
+              gradle_file.write_text(s)
+
+          print("SplashScreen dependency checked")
+
+          # Fix incorrect Android namespace in splash theme
           for p in (root / "app/src/main").rglob("*.xml"):
               s = p.read_text()
-              fixed = s.replace('name="android:postSplashScreenTheme"', 'name="postSplashScreenTheme"')
-              fixed = fixed.replace('name="android:attr/postSplashScreenTheme"', 'name="postSplashScreenTheme"')
+              fixed = s.replace(
+                  'name="android:postSplashScreenTheme"',
+                  'name="postSplashScreenTheme"'
+              )
+              fixed = fixed.replace(
+                  'name="android:attr/postSplashScreenTheme"',
+                  'name="postSplashScreenTheme"'
+              )
               if fixed != s:
                   p.write_text(fixed)
-                  print("Fixed:", p)
+                  print("Fixed XML:", p)
           PY
 
       - name: Setup Java
