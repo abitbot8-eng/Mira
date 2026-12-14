@@ -1,98 +1,21 @@
 
-name: MIRA AI V2 APK Build
+name: MIRA AI - APK BUILD
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout Repository
         uses: actions/checkout@v4
-
-      - name: Extract ZIP
-        run: |
-          mkdir -p source
-          unzip -q MIRA-AI-V2-SOURCE.zip -d source
-          test -d source/MIRA-AI
-
-      - name: Fix Android source and dependencies
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-
-          root = Path("source/MIRA-AI")
-          if not root.exists():
-              raise SystemExit("ERROR: source/MIRA-AI folder missing")
-
-          # Fix missing Compose dp imports
-          files = [
-              "app/src/main/java/com/mira/ai/ui/CodingScreen.kt",
-              "app/src/main/java/com/mira/ai/ui/FilesApps.kt"
-          ]
-
-          for rel in files:
-              p = root / rel
-              if p.exists():
-                  s = p.read_text()
-                  if "import androidx.compose.ui.unit.dp" not in s:
-                      lines = s.splitlines()
-                      last = max(
-                          (i for i, line in enumerate(lines)
-                           if line.startswith("import ")),
-                          default=-1
-                      )
-                      lines.insert(last + 1,
-                                   "import androidx.compose.ui.unit.dp")
-                      p.write_text("\n".join(lines) + "\n")
-                  print("Checked:", rel)
-
-          # Add AndroidX SplashScreen dependency
-          gradle_files = [
-              root / "app/build.gradle.kts",
-              root / "app/build.gradle"
-          ]
-
-          gradle_file = next((p for p in gradle_files if p.exists()), None)
-          if gradle_file is None:
-              raise SystemExit("ERROR: app Gradle file not found")
-
-          s = gradle_file.read_text()
-          if "core-splashscreen" not in s:
-              if gradle_file.name.endswith(".kts"):
-                  dep = '    implementation("androidx.core:core-splashscreen:1.0.1")'
-              else:
-                  dep = "    implementation 'androidx.core:core-splashscreen:1.0.1'"
-
-              if "dependencies {" not in s:
-                  raise SystemExit("ERROR: dependencies block not found")
-
-              s = s.replace("dependencies {",
-                            "dependencies {\n" + dep, 1)
-              gradle_file.write_text(s)
-
-          print("SplashScreen dependency checked")
-
-          # Fix incorrect Android namespace in splash theme
-          for p in (root / "app/src/main").rglob("*.xml"):
-              s = p.read_text()
-              fixed = s.replace(
-                  'name="android:postSplashScreenTheme"',
-                  'name="postSplashScreenTheme"'
-              )
-              fixed = fixed.replace(
-                  'name="android:attr/postSplashScreenTheme"',
-                  'name="postSplashScreenTheme"'
-              )
-              if fixed != s:
-                  p.write_text(fixed)
-                  print("Fixed XML:", p)
-          PY
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -100,12 +23,94 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Extract MIRA Source
+        shell: bash
+        run: |
+          set -e
+          mkdir -p source
+          ZIP=$(find . -maxdepth 2 -type f -iname '*MIRA*SOURCE*.zip' | head -n 1)
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: MIRA source ZIP not found"
+            exit 1
+          fi
+          echo "Found: $ZIP"
+          unzip -q "$ZIP" -d source
+
+          ROOT=$(find source -type f -name settings.gradle -o -name settings.gradle.kts | head -n 1)
+          if [ -z "$ROOT" ]; then
+            echo "ERROR: Gradle settings file not found"
+            find source -maxdepth 3 -type f | head -100
+            exit 1
+          fi
+
+          ROOT=$(dirname "$ROOT")
+          echo "PROJECT_ROOT=$ROOT" >> "$GITHUB_ENV"
+          echo "Project: $ROOT"
+
+      - name: Repair Android Dependencies and Imports
+        shell: bash
+        run: |
+          set -e
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          root = Path(os.environ["PROJECT_ROOT"])
+          app = root / "app"
+
+          gradle = next(
+              (p for p in [app/"build.gradle.kts", app/"build.gradle"] if p.exists()),
+              None
+          )
+          if gradle:
+              s = gradle.read_text()
+              if "core-splashscreen" not in s and "dependencies {" in s:
+                  dep = (
+                      '    implementation("androidx.core:core-splashscreen:1.0.1")\n'
+                      if gradle.suffix == ".kts"
+                      else "    implementation 'androidx.core:core-splashscreen:1.0.1'\n"
+                  )
+                  s = s.replace("dependencies {", "dependencies {\n" + dep, 1)
+                  gradle.write_text(s)
+
+          for rel in [
+              "app/src/main/java/com/mira/ai/ui/CodingScreen.kt",
+              "app/src/main/java/com/mira/ai/ui/FilesApps.kt"
+          ]:
+              p = root / rel
+              if p.exists():
+                  s = p.read_text()
+                  if "import androidx.compose.ui.unit.dp" not in s:
+                      lines = s.splitlines()
+                      indexes = [i for i,x in enumerate(lines) if x.startswith("import ")]
+                      if indexes:
+                          lines.insert(max(indexes)+1, "import androidx.compose.ui.unit.dp")
+                      else:
+                          lines.insert(0, "import androidx.compose.ui.unit.dp")
+                      p.write_text("\n".join(lines) + "\n")
+
+          print("Dependency/import repair completed")
+          PY
+
+      - name: Diagnose Kotlin Source
+        shell: bash
+        run: |
+          FILE="$PROJECT_ROOT/app/src/main/java/com/mira/ai/voice/MiraEngine.kt"
+          if [ -f "$FILE" ]; then
+            echo "===== MiraEngine.kt lines 180-250 ====="
+            nl -ba "$FILE" | sed -n '180,250p'
+          else
+            echo "MiraEngine.kt not found"
+          fi
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build APK
-        working-directory: source/MIRA-AI
+      - name: Build Debug APK
+        working-directory: ${{ env.PROJECT_ROOT }}
+        shell: bash
         run: |
+          set -e
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
 
@@ -113,6 +118,8 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: MIRA-AI-DEBUG-APK
-          path: source/MIRA-AI/app/build/outputs/apk/debug/*.apk
+          name: MIRA-AI-APK
+          path: |
+            ${{ env.PROJECT_ROOT }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
           
