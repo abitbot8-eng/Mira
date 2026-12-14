@@ -6,13 +6,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: read
-
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
 
     steps:
       - name: Checkout
@@ -20,46 +16,49 @@ jobs:
 
       - name: Extract ZIP
         run: |
-          sudo apt-get update
-          sudo apt-get install -y unzip
-          mkdir -p source
-          unzip -o MIRA-AI-V2-SOURCE.zip -d source
+          mkdir source
+          unzip -q MIRA-AI-V2-SOURCE.zip -d source
+          find source -name "*.gradle*" -o -name "gradlew"
 
-      - name: Fix SplashScreen Dependency
+      - name: Fix Android source imports
+        shell: bash
         run: |
           python3 - <<'PY'
-          import pathlib, re, sys
+          from pathlib import Path
 
-          files = list(pathlib.Path("source").glob("**/app/build.gradle"))
-          files += list(pathlib.Path("source").glob("**/app/build.gradle.kts"))
+          root = Path("source")
+          files = [
+              root / "MIRA-AI/app/src/main/java/com/mira/ai/ui/CodingScreen.kt",
+              root / "MIRA-AI/app/src/main/java/com/mira/ai/ui/FilesApps.kt"
+          ]
 
-          if not files:
-              sys.exit("ERROR: app/build.gradle not found")
+          for f in files:
+              if not f.exists():
+                  print("NOT FOUND:", f)
+                  continue
 
-          f = files[0]
-          s = f.read_text()
+              s = f.read_text()
+              if "import androidx.compose.ui.unit.dp" not in s:
+                  lines = s.splitlines()
+                  last = max(
+                      (i for i, line in enumerate(lines)
+                       if line.startswith("import ")),
+                      default=-1
+                  )
+                  lines.insert(last + 1, "import androidx.compose.ui.unit.dp")
+                  s = "\n".join(lines) + "\n"
+                  f.write_text(s)
+              print("Checked:", f)
 
-          if "androidx.core:core-splashscreen" not in s:
-              if f.name.endswith(".kts"):
-                  dep = '    implementation("androidx.core:core-splashscreen:1.2.0")\n'
-              else:
-                  dep = '    implementation "androidx.core:core-splashscreen:1.2.0"\n'
-
-              match = re.search(r'(?m)^dependencies\s*\{', s)
-              if match:
-                  pos = match.end()
-                  s = s[:pos] + "\n" + dep + s[pos:]
-              else:
-                  s += "\ndependencies {\n" + dep + "}\n"
-
-              f.write_text(s)
-
-          print("SplashScreen dependency added:", f)
+          mira = root / "MIRA-AI/app/src/main/java/com/mira/ai/voice/MiraEngine.kt"
+          if mira.exists():
+              lines = mira.read_text().splitlines()
+              print("\n--- MiraEngine.kt around line 220 ---")
+              for i in range(max(0, 209), min(len(lines), 230)):
+                  print(f"{i+1}: {lines[i]}")
+          else:
+              print("MiraEngine.kt not found")
           PY
-
-          find source -type f -name "*.xml" \
-            -exec sed -i \
-            's/android:postSplashScreenTheme/postSplashScreenTheme/g' {} +
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -68,21 +67,17 @@ jobs:
           java-version: '17'
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Build APK
+        working-directory: source/MIRA-AI
         run: |
-          GRADLE_FILE=$(find source -name gradlew -type f | head -n 1)
-          test -n "$GRADLE_FILE"
-          chmod +x "$GRADLE_FILE"
-          cd "$(dirname "$GRADLE_FILE")"
+          chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: MIRA-AI-V2-APK
-          path: source/**/build/outputs/apk/**/*.apk
-          if-no-files-found: error
-          retention-days: 7
-          
+          name: MIRA-AI-DEBUG-APK
+          path: source/MIRA-AI/app/build/outputs/apk/debug/*.apk
