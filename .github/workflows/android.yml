@@ -1,4 +1,3 @@
-
 name: MIRA AI V2 APK Build
 
 on:
@@ -9,55 +8,43 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Extract ZIP
         run: |
-          mkdir source
+          mkdir -p source
           unzip -q MIRA-AI-V2-SOURCE.zip -d source
-          find source -name "*.gradle*" -o -name "gradlew"
+          test -d source/MIRA-AI
 
-      - name: Fix Android source imports
+      - name: Fix Android source and splash theme
         shell: bash
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          root = Path("source/MIRA-AI")
 
-          root = Path("source")
-          files = [
-              root / "MIRA-AI/app/src/main/java/com/mira/ai/ui/CodingScreen.kt",
-              root / "MIRA-AI/app/src/main/java/com/mira/ai/ui/FilesApps.kt"
-          ]
+          for rel in [
+              "app/src/main/java/com/mira/ai/ui/CodingScreen.kt",
+              "app/src/main/java/com/mira/ai/ui/FilesApps.kt"
+          ]:
+              p = root / rel
+              if p.exists():
+                  s = p.read_text()
+                  if "import androidx.compose.ui.unit.dp" not in s:
+                      lines = s.splitlines()
+                      last = max((i for i, line in enumerate(lines) if line.startswith("import ")), default=-1)
+                      lines.insert(last + 1, "import androidx.compose.ui.unit.dp")
+                      p.write_text("\n".join(lines) + "\n")
 
-          for f in files:
-              if not f.exists():
-                  print("NOT FOUND:", f)
-                  continue
-
-              s = f.read_text()
-              if "import androidx.compose.ui.unit.dp" not in s:
-                  lines = s.splitlines()
-                  last = max(
-                      (i for i, line in enumerate(lines)
-                       if line.startswith("import ")),
-                      default=-1
-                  )
-                  lines.insert(last + 1, "import androidx.compose.ui.unit.dp")
-                  s = "\n".join(lines) + "\n"
-                  f.write_text(s)
-              print("Checked:", f)
-
-          mira = root / "MIRA-AI/app/src/main/java/com/mira/ai/voice/MiraEngine.kt"
-          if mira.exists():
-              lines = mira.read_text().splitlines()
-              print("\n--- MiraEngine.kt around line 220 ---")
-              for i in range(max(0, 209), min(len(lines), 230)):
-                  print(f"{i+1}: {lines[i]}")
-          else:
-              print("MiraEngine.kt not found")
+          for p in (root / "app/src/main").rglob("*.xml"):
+              s = p.read_text()
+              fixed = s.replace('name="android:postSplashScreenTheme"', 'name="postSplashScreenTheme"')
+              fixed = fixed.replace('name="android:attr/postSplashScreenTheme"', 'name="postSplashScreenTheme"')
+              if fixed != s:
+                  p.write_text(fixed)
+                  print("Fixed:", p)
           PY
 
       - name: Setup Java
@@ -81,3 +68,4 @@ jobs:
         with:
           name: MIRA-AI-DEBUG-APK
           path: source/MIRA-AI/app/build/outputs/apk/debug/*.apk
+          
