@@ -3,8 +3,7 @@ name: MIRA AI V2 APK Build
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -16,20 +15,23 @@ jobs:
     timeout-minutes: 60
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Extract MIRA Source ZIP
+      - name: Extract Source
         run: |
           sudo apt-get update
           sudo apt-get install -y unzip
           mkdir -p source
           unzip -o MIRA-AI-V2-SOURCE.zip -d source
 
-      - name: Find Android Project
+      - name: Fix SplashScreen Theme
         run: |
-          echo "Searching Gradle project..."
-          find source -name settings.gradle -o -name settings.gradle.kts
+          echo "Fixing SplashScreen attribute..."
+          find source -type f -name "*.xml" \
+            -exec sed -i \
+            's/android:postSplashScreenTheme/postSplashScreenTheme/g' {} +
+          echo "SplashScreen patch completed"
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -40,13 +42,10 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Build Debug APK
+      - name: Build APK
         run: |
           GRADLE_FILE=$(find source -name gradlew -type f | head -n 1)
-          if [ -z "$GRADLE_FILE" ]; then
-            echo "ERROR: Gradle wrapper not found"
-            exit 1
-          fi
+          test -n "$GRADLE_FILE"
           chmod +x "$GRADLE_FILE"
           cd "$(dirname "$GRADLE_FILE")"
           ./gradlew assembleDebug --no-daemon --stacktrace
